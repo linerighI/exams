@@ -239,7 +239,7 @@ if (require.main === module) {
       ? ':memory:'
       : process.env.SCHOOLSYNC_DB || path.join(dataDir, isDemo ? 'schoolsync.sqlite' : 'schoolsync-live.sqlite'),
     demo: isDemo,
-    sandbox: isSandbox,
+    sandbox: isDemo,
     logger: !isSandbox,
     allowSetup: !isSandbox && (process.argv.includes('--setup') || process.env.SCHOOLSYNC_ALLOW_SETUP === '1'),
   });
