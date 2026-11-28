@@ -3,10 +3,10 @@
  * shows live fused location, schedule comparison, signal confidence, and today's movement trail.
  */
 import { useEffect, useState } from 'react';
-import { AlertTriangle, Compass, Navigation, Radio, Route } from 'lucide-react';
+import { AlertTriangle, Compass, Navigation, Radio, Route, UserCheck, UserX } from 'lucide-react';
 import { api } from '../../api';
 import type { Language } from '../../i18n';
-import type { TeacherPresenceRecord } from '../../types';
+import { isManagerRole, type TeacherPresenceRecord, type TeacherProfile } from '../../types';
 import { FloatingWindow } from '../../windows/FloatingWindow';
 import type { ResolvedSpatialRoom } from '../roomCatalog';
 
@@ -22,6 +22,8 @@ export interface TrailPoint {
 
 interface TeacherLiveWindowProps {
   record: TeacherPresenceRecord;
+  profile?: TeacherProfile | null;
+  userRole: string;
   rooms: ResolvedSpatialRoom[];
   lang: Language;
   zIndex: number;
@@ -29,6 +31,7 @@ interface TeacherLiveWindowProps {
   onClose: () => void;
   onFlyToRoom: (room: ResolvedSpatialRoom) => void;
   onShowTrail: (points: TrailPoint[]) => void;
+  mutate?: (url: string, body: unknown, success?: string) => Promise<boolean>;
 }
 
 const SOURCE_LABELS: Record<TeacherPresenceRecord['source'], { ar: string; en: string }> = {
@@ -45,6 +48,8 @@ const SOURCE_LABELS: Record<TeacherPresenceRecord['source'], { ar: string; en: s
 /** Inspect live fused teacher position, mismatch state, and movement trail. */
 export function TeacherLiveWindow({
   record,
+  profile,
+  userRole,
   rooms,
   lang,
   zIndex,
@@ -52,6 +57,7 @@ export function TeacherLiveWindow({
   onClose,
   onFlyToRoom,
   onShowTrail,
+  mutate,
 }: TeacherLiveWindowProps) {
   const [trailOpen, setTrailOpen] = useState(false);
   const [trail, setTrail] = useState<TrailPoint[]>([]);
@@ -162,6 +168,35 @@ export function TeacherLiveWindow({
           <Navigation size={15} />
         </div>
       </div>
+
+      {profile && (
+        <div className="sp-inline-box">
+          <small className="sp-small-copy">{profile.email}</small>
+          <div className="sp-po-badges">
+            {profile.homeroomSection && (
+              <span className="sp-po-badge is-emerald">{lang === 'ar' ? `مربي: ${profile.homeroomSection}` : `Lead: ${profile.homeroomSection}`}</span>
+            )}
+            {profile.subjects.map((sub) => <span key={sub} className="sp-po-badge">{sub}</span>)}
+            {profile.classes.map((cls) => <span key={cls} className="sp-po-badge is-blue">{cls}</span>)}
+          </div>
+          {mutate && isManagerRole(userRole as 'admin') && (
+            <button
+              type="button"
+              className={`sp-po-absent-btn ${profile.isAbsent ? 'is-absent' : ''}`}
+              onClick={() =>
+                void mutate(
+                  '/schedule/teacher-absence',
+                  { teacherId: profile.id, isAbsent: !profile.isAbsent },
+                  profile.isAbsent ? (lang === 'ar' ? 'تم تسجيل المعلم حاضراً' : 'Marked present') : (lang === 'ar' ? 'تم تسجيل المعلم غائباً' : 'Marked absent'),
+                )
+              }
+            >
+              {profile.isAbsent ? <UserX size={13} /> : <UserCheck size={13} />}
+              <span>{profile.isAbsent ? (lang === 'ar' ? 'غائب اليوم · اضغط للإعادة' : 'Absent Today') : (lang === 'ar' ? 'حاضر على رأس عمله' : 'Present Today')}</span>
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="sp-row-actions">
         {currentRoom && (

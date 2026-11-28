@@ -92,8 +92,17 @@ export function WindowManager({
 
   const openRoom = openRoomSlotId ? rooms.find((r) => r.slotId === openRoomSlotId) || null : null;
   const editingRoom = editingSlotId ? rooms.find((r) => r.slotId === editingSlotId) || null : null;
+  const teacherProfile = openTeacherId ? data.teachers.find((t) => t.id === openTeacherId) || null : null;
   const liveTeacher = openTeacherId
-    ? (data.teacherPresence || []).find((t) => t.teacher_id === openTeacherId) || null
+    ? (data.teacherPresence || []).find((t) => t.teacher_id === openTeacherId) ||
+      (teacherProfile
+        ? {
+            teacher_id: teacherProfile.id, teacher_name: teacherProfile.name, school_id: data.school.id,
+            room_id: rooms.find((r) => teacherProfile.classes.includes(r.className))?.roomId || null,
+            floor_id: rooms[0]?.floorId || 'floor-1', x: 0, y: 0, z: 0, accuracy_m: null,
+            source: 'schedule' as const, confidence: 0.4, status: 'offline' as const, updated_at: data.date,
+          }
+        : null)
     : null;
 
   const renderRoomWindow = (room: ResolvedSpatialRoom) => {
@@ -255,6 +264,8 @@ export function WindowManager({
       {liveTeacher && (
         <TeacherLiveWindow
           record={liveTeacher}
+          profile={teacherProfile}
+          userRole={data.user.role}
           rooms={rooms}
           lang={lang}
           zIndex={zFor('teacher')}
@@ -262,6 +273,7 @@ export function WindowManager({
           onClose={onCloseTeacher}
           onFlyToRoom={onSelectRoom}
           onShowTrail={onShowTeacherTrail}
+          mutate={mutate}
         />
       )}
 

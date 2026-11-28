@@ -12,7 +12,7 @@ import { useGsapStagger } from '../spatial/editor/editorMotion';
 import type { ResolvedSpatialRoom, TeacherAccess } from '../spatial/roomCatalog';
 import type { TrackerStatus } from '../tracking/teacherTracker';
 import { isManagerRole, isSchoolRole, type State } from '../types';
-import { SpotlightSearch } from './SpotlightSearch';
+import { SpotlightSearch, type SearchSyncActions } from './SpotlightSearch';
 
 interface SpatialHudProps {
   data: State | null;
@@ -24,6 +24,7 @@ interface SpatialHudProps {
   editLabelsMode: boolean;
   editorMode: boolean;
   trackingStatus?: TrackerStatus;
+  searchActions: SearchSyncActions;
   onSelectRoom: (room: ResolvedSpatialRoom) => void;
   onSelectStudent: (studentId: string, room: ResolvedSpatialRoom | null) => void;
   setLang: (lang: Language) => void;
@@ -44,6 +45,7 @@ export function SpatialHud({
   editLabelsMode,
   editorMode,
   trackingStatus = 'off',
+  searchActions,
   setLang,
   setEditLabelsMode,
   onToggleEditor,
@@ -155,6 +157,7 @@ export function SpatialHud({
             lang={lang}
             onSelectRoom={onSelectRoom}
             onSelectStudent={onSelectStudent}
+            actions={searchActions}
           />
         )}
 

@@ -164,16 +164,17 @@ export default function App() {
         editLabelsMode={editLabelsMode}
         editorMode={editorMode}
         trackingStatus={tracker.trackingStatus}
+        searchActions={{
+          ...orbActions,
+          onOpenCompanion: () => window.dispatchEvent(new Event('schoolsync:open-companion')),
+          onSelectTeacher: (tid, rm) => { if (rm) handleSelectRoom(rm); setOpenStudentId(null); setOpenTeacherId(tid); focusWindow('teacher'); },
+          mutate: s.mutate,
+        }}
         setLang={s.setLang}
         setEditLabelsMode={setEditLabelsMode}
         onToggleEditor={handleToggleEditor}
         onSelectRoom={handleSelectRoom}
-        onSelectStudent={(sid, room) => {
-          if (room) handleSelectRoom(room);
-          setOpenStudentId(sid);
-          focusWindow('student');
-          void s.loadStudentState(sid);
-        }}
+        onSelectStudent={(sid, room) => { if (room) handleSelectRoom(room); setOpenTeacherId(null); setOpenStudentId(sid); focusWindow('student'); void s.loadStudentState(sid); }}
         onMarkNotificationsRead={() => void s.mutate('/notifications/read', {}, tr('Updates marked as read'))}
         onLogout={() => void s.logout()}
       />

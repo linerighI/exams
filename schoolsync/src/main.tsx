@@ -21,6 +21,7 @@ import './styles/teachers-presence.css';
 import './styles/schedule-master.css';
 import './styles/principal-office.css';
 import './styles/orb-companion.css';
+import './styles/search-sync.css';
 import './styles/liquid-glass.css';
 
 createRoot(document.getElementById('root')!).render(

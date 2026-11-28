@@ -7,17 +7,7 @@ const Database = require('better-sqlite3');
 const { readFileSync, mkdirSync, existsSync, statSync } = require('node:fs');
 const path = require('node:path');
 const { z } = require('zod');
-const {
-  hash,
-  digest,
-  day,
-  fail,
-  migrate,
-  syncAssignmentsFromExistingRows,
-  resolveIdPepper,
-  createHmac,
-  normalizeNationalId,
-} = require('./db.cjs');
+const { hash, digest, day, fail, migrate, syncAssignmentsFromExistingRows, resolveIdPepper, createHmac, normalizeNationalId } = require('./db.cjs');
 const { seed } = require('./seed-demo.cjs');
 const { createContext, buildState } = require('./state.cjs');
 const { registerAuthRoutes } = require('./routes-auth.cjs');
@@ -197,6 +187,7 @@ function createApp({
   registerCampusLayoutRoutes(app, ctx);
   registerPropsLibraryRoutes(app, ctx);
   registerPresenceRoutes(app, ctx, { demo });
+  require('./routes-searchsync.cjs').registerSearchSyncRoutes(app, ctx);
 
   const dist = path.resolve(__dirname, '../dist');
   const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2', '.woff': 'font/woff', '.png': 'image/png' };

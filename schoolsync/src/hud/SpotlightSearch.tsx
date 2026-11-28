@@ -1,13 +1,27 @@
 /**
- * Instant frosted Spotlight search pill across 3D rooms, classes, teachers, and students.
- * Selecting a result flies the 3D drone to the target space and opens its floating window.
+ * SearchSync — Morphing Windows/Apple Spotlight Command Palette with tiny local LLM intent routing,
+ * dual-pane live Student/Teacher/Room inspector, GSAP morph transitions, and Ctrl+K shortcut.
  */
-import { useMemo, useState } from 'react';
-import { Building2, GraduationCap, Search, UserRound, X } from 'lucide-react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import gsap from 'gsap';
+import { Building2, Cpu, GraduationCap, Search, Sparkles, UserRound, X } from 'lucide-react';
+import { api } from '../api';
 import type { Language } from '../i18n';
 import type { ResolvedSpatialRoom, TeacherAccess } from '../spatial/roomCatalog';
-import { getRoomLiveSnapshot } from '../spatial/RoomCalloutLayer';
 import type { State } from '../types';
+import { buildSearchSyncResults, runSearchSyncAction, type SearchResultItem, type SearchSyncAction } from './searchSyncNlu';
+import { SearchSyncPreview, type SearchSyncCallbacks } from './SearchSyncPreview';
+
+export interface SearchSyncActions {
+  onOpenSchedule: () => void;
+  onToggleEditor: () => void;
+  onToggleRoofs: () => void;
+  onToggleLang: () => void;
+  onOpenCompanion: () => void;
+  onSelectTeacher: (teacherId: string, room: ResolvedSpatialRoom | null) => void;
+  mutate: (url: string, body: unknown, success?: string) => Promise<boolean>;
+}
 
 interface SpotlightSearchProps {
   data: State;
@@ -16,9 +30,12 @@ interface SpotlightSearchProps {
   lang: Language;
   onSelectRoom: (room: ResolvedSpatialRoom) => void;
   onSelectStudent: (studentId: string, room: ResolvedSpatialRoom | null) => void;
+  actions: SearchSyncActions;
 }
 
-/** Spotlight search input + floating result popover for staff on the 3D campus. */
+type CategoryFilter = 'all' | 'action' | 'student' | 'teacher' | 'room';
+
+/** Morphing SearchSync trigger pill & intelligent dual-pane command overlay. */
 export function SpotlightSearch({
   data,
   rooms,
@@ -26,177 +43,235 @@ export function SpotlightSearch({
   lang,
   onSelectRoom,
   onSelectStudent,
+  actions,
 }: SpotlightSearchProps) {
-  const [query, setQuery] = useState('');
+  const ar = lang === 'ar';
   const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<CategoryFilter>('all');
+  const [selectedIdx, setSelectedIdx] = useState(0);
+  const [showAbsences, setShowAbsences] = useState(false);
+  const [aiEngine, setAiEngine] = useState<{ engine: string; model: string | null }>({ engine: 'micro-nlu', model: null });
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiReply, setAiReply] = useState<{ source: string; model: string | null; reply: string; action?: SearchSyncAction } | null>(null);
+
+  const modalRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setOpen((v) => !v);
+      } else if (e.key === 'Escape' && open) {
+        setOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    setTimeout(() => inputRef.current?.focus(), 40);
+    api<{ engine: string; model: string | null }>('/searchsync/status')
+      .then(setAiEngine)
+      .catch(() => {});
+  }, [open]);
+
+  useLayoutEffect(() => {
+    if (!open || !modalRef.current) return;
+    const ctx = gsap.context(() => {
+      gsap.fromTo(
+        modalRef.current,
+        { opacity: 0, y: -22, scaleX: 0.62, scaleY: 0.72, borderRadius: 42 },
+        { opacity: 1, y: 0, scaleX: 1, scaleY: 1, borderRadius: 24, duration: 0.34, ease: 'back.out(1.25)' },
+      );
+    });
+    return () => ctx.revert();
+  }, [open]);
 
   const allowedRooms = useMemo(
     () => rooms.filter((r) => !access.restricted || access.allowedSlots.has(r.slotId)),
     [rooms, access],
   );
 
-  const results = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return { rooms: [], teachers: [], students: [] };
+  const allItems = useMemo(
+    () => buildSearchSyncResults(query, data, allowedRooms, access, lang),
+    [query, data, allowedRooms, access, lang],
+  );
 
-    const matchedRooms = allowedRooms
-      .filter(
-        (r) =>
-          r.label.toLowerCase().includes(q) ||
-          r.className.toLowerCase().includes(q) ||
-          r.slotId.toLowerCase().includes(q),
-      )
-      .slice(0, 5);
+  const filteredItems = useMemo(
+    () => (filter === 'all' ? allItems : allItems.filter((i) => i.kind === filter)).slice(0, 28),
+    [allItems, filter],
+  );
 
-    const matchedTeachers = !access.restricted
-      ? data.teachers
-          .filter(
-            (t) =>
-              t.name.toLowerCase().includes(q) ||
-              t.subjects.some((s) => s.toLowerCase().includes(q)) ||
-              t.classes.some((c) => c.toLowerCase().includes(q)),
-          )
-          .slice(0, 4)
-      : [];
+  useEffect(() => {
+    setSelectedIdx(0);
+  }, [query, filter]);
 
-    const matchedStudents = data.students
-      .filter(
-        (s) =>
-          s.name.toLowerCase().includes(q) ||
-          s.section.toLowerCase().includes(q) ||
-          (s.national_id && s.national_id.includes(q)),
-      )
-      .slice(0, 6);
+  useLayoutEffect(() => {
+    if (!open || !listRef.current) return;
+    const els = listRef.current.querySelectorAll('.sp-ss-item');
+    if (!els.length) return;
+    gsap.fromTo(els, { opacity: 0, x: ar ? 10 : -10 }, { opacity: 1, x: 0, stagger: 0.015, duration: 0.2, ease: 'power2.out', overwrite: 'auto' });
+  }, [open, filter, query, ar]);
 
-    return { rooms: matchedRooms, teachers: matchedTeachers, students: matchedStudents };
-  }, [query, allowedRooms, access.restricted, data.teachers, data.students]);
+  const selectedItem: SearchResultItem | null = filteredItems[selectedIdx] || filteredItems[0] || null;
 
-  const hasResults =
-    results.rooms.length > 0 || results.teachers.length > 0 || results.students.length > 0;
+  const executeAction = (act: SearchSyncAction) =>
+    runSearchSyncAction(act, {
+      data, allowedRooms, ar, ...actions, onSelectRoom, onSelectStudent,
+      onShowAbsences: () => setShowAbsences(true),
+    });
+
+  const askTinyLlm = async () => {
+    const q = query.trim();
+    if (!q || aiLoading) return;
+    setAiLoading(true);
+    try {
+      const res = await api<{ source: string; model: string | null; reply: string; action?: SearchSyncAction }>('/searchsync/ask', { query: q, lang });
+      setAiReply(res);
+      if (res.action?.type === 'show_absences') setShowAbsences(true);
+    } catch {
+      setAiReply(null);
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
+  const handleActivateItem = (item: SearchResultItem) => {
+    if (item.kind === 'action') {
+      void executeAction(item.action);
+      if (item.action.type !== 'show_absences') setOpen(false);
+    } else if (item.kind === 'student') {
+      onSelectStudent(item.student.id, item.room);
+      setOpen(false);
+    } else if (item.kind === 'teacher') {
+      actions.onSelectTeacher(item.teacher.id, item.room);
+      setOpen(false);
+    } else {
+      onSelectRoom(item.room);
+      setOpen(false);
+    }
+  };
+
+  const callbacks: SearchSyncCallbacks = {
+    onSelectRoom,
+    onSelectStudent,
+    onSelectTeacher: actions.onSelectTeacher,
+    onExecuteAction: executeAction,
+    mutate: actions.mutate,
+  };
 
   return (
-    <div className="sp-spotlight">
-      <div className="sp-spotlight-box">
-        <Search size={15} className="sp-spotlight-icon" />
-        <input
-          type="search"
-          value={query}
-          onFocus={() => setOpen(true)}
-          onChange={(e) => {
-            setQuery(e.target.value);
-            setOpen(true);
-          }}
-          placeholder={
-            lang === 'ar' ? 'ابحث عن صف، طالب، معلم، أو قاعة…' : 'Search room, student, teacher…'
-          }
-          aria-label={lang === 'ar' ? 'بحث سريع' : 'Spotlight search'}
-        />
-        {query && (
-          <button
-            type="button"
-            className="sp-spotlight-clear"
-            onClick={() => {
-              setQuery('');
-              setOpen(false);
-            }}
-            aria-label={lang === 'ar' ? 'مسح البحث' : 'Clear'}
-          >
-            <X size={13} />
-          </button>
-        )}
-      </div>
+    <>
+      <button type="button" className="sp-searchsync-trigger" onClick={() => setOpen(true)}>
+        <Sparkles size={14} className="is-blue" />
+        <strong>SearchSync</strong>
+        <span>{ar ? 'بحث وأوامر ذكية…' : 'AI Search & Run…'}</span>
+        <kbd className="sp-searchsync-kbd">Ctrl K</kbd>
+      </button>
 
-      {open && query.trim() && (
-        <div className="sp-spotlight-drop">
-          {!hasResults && (
-            <div className="sp-spotlight-empty">
-              {lang === 'ar' ? 'لا توجد نتائج مطابقة' : 'No matching records'}
+      {open && createPortal(
+        <div className="sp-ss-backdrop" onClick={() => setOpen(false)}>
+          <div ref={modalRef} className="sp-ss-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="sp-ss-input-bar">
+              <Search size={18} className="is-blue" />
+              <input
+                ref={inputRef}
+                value={query}
+                onChange={(e) => { setQuery(e.target.value); setShowAbsences(false); }}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowDown') { e.preventDefault(); setSelectedIdx((i) => Math.min(filteredItems.length - 1, i + 1)); }
+                  else if (e.key === 'ArrowUp') { e.preventDefault(); setSelectedIdx((i) => Math.max(0, i - 1)); }
+                  else if (e.key === 'Enter') {
+                    e.preventDefault();
+                    if (selectedItem) handleActivateItem(selectedItem);
+                    else void askTinyLlm();
+                  }
+                }}
+                placeholder={ar ? 'اكتب أمراً مثل "غيب المعلم سارة" أو ابحث عن طالب، معلم، قاعة…' : 'Type a command ("mark Emma absent") or search student, teacher, room…'}
+              />
+              {query.trim() && (
+                <button type="button" className="sp-ss-ai-btn" onClick={() => void askTinyLlm()}>
+                  <Sparkles size={13} />
+                  <span>{ar ? 'اسأل AI' : 'Ask AI'}</span>
+                </button>
+              )}
+              <button type="button" className="sp-icon-btn" onClick={() => setOpen(false)} aria-label="Close">
+                <X size={15} />
+              </button>
             </div>
-          )}
 
-          {results.rooms.map((room) => {
-            const snap = getRoomLiveSnapshot(room, data);
-            return (
-              <button
-                key={room.slotId}
-                type="button"
-                className="sp-spotlight-item"
-                onClick={() => {
-                  onSelectRoom(room);
-                  setOpen(false);
-                  setQuery('');
-                }}
-              >
-                <Building2 size={15} className="is-blue" />
-                <div>
-                  <strong>{room.label}</strong>
-                  <small>
-                    {snap.activeLesson
-                      ? `${snap.activeLesson.teacher} · ${snap.activeLesson.subject}`
-                      : room.className || (lang === 'ar' ? 'الطابق ' + room.floor : `Floor ${room.floor}`)}
-                  </small>
-                </div>
-              </button>
-            );
-          })}
+            <div className="sp-ss-filters">
+              {([
+                { id: 'all', ar: 'الكل', en: 'All' },
+                { id: 'action', ar: 'أوامر ذكية', en: 'Functions' },
+                { id: 'student', ar: 'الطلبة', en: 'Students' },
+                { id: 'teacher', ar: 'المعلمون', en: 'Teachers' },
+                { id: 'room', ar: 'القاعات 3D', en: 'Rooms' },
+              ] as const).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  className={`sp-ss-filter-pill ${filter === tab.id ? 'is-active' : ''}`}
+                  onClick={() => setFilter(tab.id)}
+                >
+                  {ar ? tab.ar : tab.en}
+                </button>
+              ))}
+              <span className="sp-ss-engine-tag">
+                <Cpu size={11} style={{ verticalAlign: -1, marginInlineEnd: 4 }} />
+                {aiEngine.model ? `LLM: ${aiEngine.model}` : 'Micro-NLU Ready'}
+              </span>
+            </div>
 
-          {results.teachers.map((t) => {
-            const activeRoom = allowedRooms.find((r) => {
-              const snap = getRoomLiveSnapshot(r, data);
-              return snap.activeLesson?.teacher_id === t.id;
-            });
-            const fallbackRoom =
-              activeRoom ||
-              allowedRooms.find((r) => t.classes.includes(r.className)) ||
-              allowedRooms.find((r) => r.kind === 'teachers') ||
-              null;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                className="sp-spotlight-item"
-                onClick={() => {
-                  if (fallbackRoom) onSelectRoom(fallbackRoom);
-                  setOpen(false);
-                  setQuery('');
-                }}
-              >
-                <GraduationCap size={15} className="is-emerald" />
-                <div>
-                  <strong>{t.name}</strong>
-                  <small>
-                    {activeRoom
-                      ? `${lang === 'ar' ? 'حالياً في' : 'Now in'} ${activeRoom.label}`
-                      : t.classes.join('، ') || (lang === 'ar' ? 'معلم' : 'Teacher')}
-                  </small>
-                </div>
-              </button>
-            );
-          })}
+            <div className="sp-ss-body">
+              <div ref={listRef} className="sp-ss-list">
+                {filteredItems.length === 0 ? (
+                  <p className="sp-empty-note">{ar ? 'اضغط "اسأل AI" لتحليل سؤالك بمساعد SearchSync.' : 'Click Ask AI to run natural language lookup.'}</p>
+                ) : (
+                  filteredItems.map((item, idx) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className={`sp-ss-item ${idx === selectedIdx ? 'is-selected' : ''}`}
+                      onMouseEnter={() => setSelectedIdx(idx)}
+                      onClick={() => { setSelectedIdx(idx); handleActivateItem(item); }}
+                    >
+                      <span className={`sp-ss-item-icon is-${item.kind}`}>
+                        {item.kind === 'student' ? <UserRound size={15} />
+                          : item.kind === 'teacher' ? <GraduationCap size={15} />
+                          : item.kind === 'action' ? <Sparkles size={15} />
+                          : <Building2 size={15} />}
+                      </span>
+                      <div className="sp-ss-item-text">
+                        <strong>{item.title}</strong>
+                        <small>{item.subtitle}</small>
+                      </div>
+                      {item.kind === 'action' && <span className="sp-ss-badge">{item.badge}</span>}
+                    </button>
+                  ))
+                )}
+              </div>
 
-          {results.students.map((st) => {
-            const room = allowedRooms.find((r) => r.className === st.section) || null;
-            return (
-              <button
-                key={st.id}
-                type="button"
-                className="sp-spotlight-item"
-                onClick={() => {
-                  onSelectStudent(st.id, room);
-                  setOpen(false);
-                  setQuery('');
-                }}
-              >
-                <UserRound size={15} className="is-indigo" />
-                <div>
-                  <strong>{st.name}</strong>
-                  <small>{st.section}</small>
-                </div>
-              </button>
-            );
-          })}
-        </div>
+              <SearchSyncPreview
+                selected={selectedItem}
+                aiReply={aiReply}
+                aiLoading={aiLoading}
+                showAbsencesMode={showAbsences}
+                data={data}
+                lang={lang}
+                callbacks={callbacks}
+                onClose={() => setOpen(false)}
+              />
+            </div>
+          </div>
+        </div>,
+        document.body,
       )}
-    </div>
+    </>
   );
 }

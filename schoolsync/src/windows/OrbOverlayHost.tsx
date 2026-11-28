@@ -48,6 +48,12 @@ export function OrbOverlayHost({
   const [dayCompanionOpen, setDayCompanionOpen] = useState(false);
   const orbRef = useRef<HTMLDivElement>(null);
 
+  useEffect(() => {
+    const onOpen = () => setDayCompanionOpen(true);
+    window.addEventListener('schoolsync:open-companion', onOpen);
+    return () => window.removeEventListener('schoolsync:open-companion', onOpen);
+  }, []);
+
   useGsapEntrance(
     orbRef,
     { opacity: 0, scale: 0.65, y: 18 },
